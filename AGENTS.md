@@ -12,7 +12,7 @@
 - `src/backfill.py` 历史回填(`backfill.py max` 拉满;指数如 ^GSPC 到 1927) · `src/viz.py` 图表(英文标签→`viz/*.png`,含百年专图 century.png、滚动相关性 rolling_corr.png)
 - `src/weekly.py` 周报(生成图+综述+推飞书,用 `hermes send --to feishu:<chat> "MEDIA:<png>"`)
 - 定时任务:每日 `rational-observer-daily`(9/21点 daily.py);每周日 `rational-observer-weekly`(21点,跑 `~/.hermes/scripts/weekly_observer.sh`→weekly.py,no-agent)。飞书 chat_id 在 settings.yaml `delivery.feishu_chat`。
-- 数据源说明:股票/指数/商品用 yfinance(指数代码 ^GSPC/^IXIC 才有长史,ETF 只到上市)。加密长史用 yfinance 的 `BTC-USD/ETH-USD` 等(CoinGecko 免费版历史封顶,仅适合每日最新价);RENDER 的 RNDR-USD 已停更,长期用 CoinGecko `render-token`。
+- 数据源说明: 股票/指数/商品用 **新浪财经** (代码前缀 gb_=美股, sh/sz=A股)。加密长史用 Gate.io。国内网络直连,无需 VPN。
 - L0 日线极小:百年×十几资产≈10万行≈15MB,**永不压缩、放心拉满**(怕膨胀的是向量记忆 L1-L3,不是 L0)。
 - `data/ledger.sqlite` 预测台账(勿删) · `viz/` 图表输出(可重生成,不必备份)
 - `.venv/` 项目虚拟环境 · `data/observer.duckdb` 时序库(勿删) · `data/l1_*.{json,npy}` L1 记忆(勿删)

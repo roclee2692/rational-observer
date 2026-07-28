@@ -22,7 +22,7 @@ PORTFOLIO_LAYERS = {"defense", "equity", "crypto"}
 OBSERVATION_LAYERS = {"commodity", "realestate", "ref"}
 VALID_LAYERS = PORTFOLIO_LAYERS | OBSERVATION_LAYERS
 
-VALID_SOURCES = {"manual", "yfinance", "coingecko"}
+VALID_SOURCES = {"manual", "yfinance", "coingecko", "sina", "gateio"}
 REQUIRED_FIELDS = {"id", "layer", "source", "target_pct", "enabled"}
 
 
@@ -85,10 +85,10 @@ def validate(assets: list[dict]) -> None:
         if not isinstance(a["enabled"], bool):
             errors.append(f"{a['id']}: enabled 必须是布尔值")
 
-        if a["source"] == "coingecko" and not a.get("coin_id"):
+        if a["source"] in ("coingecko",) and not a.get("coin_id"):
             errors.append(f"{a['id']}: source=coingecko 时 coin_id 必填")
-        if a["source"] == "yfinance" and not a.get("ticker"):
-            errors.append(f"{a['id']}: source=yfinance 时 ticker 必填")
+        if a["source"] in ("yfinance", "sina", "gateio") and not a.get("ticker"):
+            errors.append(f"{a['id']}: source={a['source']} 时 ticker 必填")
 
     # 2) id 唯一
     ids = [a["id"] for a in assets if isinstance(a, dict) and "id" in a]
