@@ -146,14 +146,23 @@ def forecast(con, hypothesis_id, asset, event_date, operator, threshold, p,
         raise ResearchError("register the forecast before the target UTC date")
     if operator not in ("ge", "le"):
         raise ResearchError("operator must be ge or le")
-    return con.execute(
-        """INSERT INTO forecasts(hypothesis_id,registered,asset,event_date,operator,
-           threshold,probability,baseline,baseline_source,author,observation_source)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-        (hypothesis_id, recorded, required(asset), event_date, operator, finite(threshold),
-         probability(p), probability(baseline), required(baseline_source), required(author),
-         required(observation_source)),
-    ).lastrowid
+    asset, author, threshold = required(asset), required(author), finite(threshold)
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute(
+            """SELECT 1 FROM forecasts WHERE hypothesis_id=? AND asset=? AND event_date=?
+               AND operator=? AND threshold=? AND author=?""",
+            (hypothesis_id, asset, event_date, operator, threshold, author),
+        ).fetchone():
+            raise ResearchError("this author already registered the event; use revise")
+        return con.execute(
+            """INSERT INTO forecasts(hypothesis_id,registered,asset,event_date,operator,
+               threshold,probability,baseline,baseline_source,author,observation_source)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (hypothesis_id, recorded, asset, event_date, operator, threshold,
+             probability(p), probability(baseline), required(baseline_source), author,
+             required(observation_source)),
+        ).lastrowid
 
 
 def get_forecast(con, forecast_id):
@@ -237,20 +246,32 @@ def calibration(samples):
             "log_loss": math.fsum(loss) / len(loss) if loss else None, "bins": bins}
 
 
-def report(con, hypothesis_id):
+def report(con, hypothesis_id, author=None):
     if not con.execute("SELECT 1 FROM hypotheses WHERE id=?", (hypothesis_id,)).fetchone():
         raise ResearchError(f"unknown hypothesis: {hypothesis_id}")
+    author = required(author) if author is not None else None
     rows = con.execute(
-        """SELECT f.id, f.author, f.event_date, f.probability AS initial, f.baseline,
+        """SELECT f.id, f.author, f.asset, f.event_date, f.operator, f.threshold,
+           f.probability AS initial, f.baseline,
            COALESCE((SELECT u.probability FROM updates u WHERE u.forecast_id=f.id
                      ORDER BY u.recorded DESC, u.id DESC LIMIT 1), f.probability) AS latest,
            o.outcome FROM forecasts f LEFT JOIN outcomes o ON o.forecast_id=f.id
-           WHERE f.hypothesis_id=? ORDER BY f.id""",
-        (hypothesis_id,),
+           WHERE f.hypothesis_id=? AND (? IS NULL OR f.author=?) ORDER BY f.id""",
+        (hypothesis_id, author, author),
     ).fetchall()
+    authors = {r["author"] for r in rows}
+    if len(authors) > 1:
+        raise ResearchError("multiple authors; select one with report --author")
+    if author is None:
+        author = next(iter(authors), None)
     done = [r for r in rows if r["outcome"] is not None]
+    events = {(r["asset"], r["event_date"], r["operator"], r["threshold"]) for r in done}
+    if len(events) != len(done):
+        raise ResearchError("duplicate settled events in legacy research data; no scores produced")
     return {
-        "hypothesis_id": hypothesis_id, "registered": len(rows), "settled": len(done),
+        "hypothesis_id": hypothesis_id, "author": author,
+        "scoring_unit": "distinct settled event definitions within one hypothesis and author",
+        "registered": len(rows), "settled": len(done),
         "unsettled": [r["id"] for r in rows if r["outcome"] is None],
         "scored_forecasts": [r["id"] for r in done],
         **{label: calibration([(r[label], r["outcome"]) for r in done])
@@ -306,8 +327,10 @@ def main():
     s.add_argument("forecast_id", type=int)
     s.add_argument("--observations", type=Path, required=True)
     s.add_argument("--source", required=True)
-    for name in ("report", "history"):
-        sub.add_parser(name).add_argument("hypothesis_id", type=int)
+    rp = sub.add_parser("report")
+    rp.add_argument("hypothesis_id", type=int)
+    rp.add_argument("--author")
+    sub.add_parser("history").add_argument("hypothesis_id", type=int)
     args = vars(p.parse_args())
     key = args.pop("command")
     db = args.pop("db")

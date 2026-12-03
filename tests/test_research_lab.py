@@ -139,3 +139,47 @@ def test_cli_smoke(tmp_path):
                           "--author", "demo").stdout)["id"] == 1
     report = json.loads(run("report", "1").stdout)
     assert (report["registered"], report["settled"], report["unsettled"]) == (1, 0, [1])
+
+
+def test_duplicate_event_cannot_flip_brier_comparison(db, tmp_path):
+    first = register(db, p=0.8)
+    second = lab.forecast(db, 1, "DEMO", "2026-01-04", "ge", 100, 0.8, 0.5,
+                          "fixture prior", "human", "demo-data-v1", now=DAY_1)
+    with pytest.raises(lab.ResearchError, match="use revise"):
+        register(db, p=0.95, now=DAY_2)
+    path = observations(tmp_path, f"{TARGET},DEMO,100\n2026-01-04,DEMO,99\n")
+    for forecast_id in (first, second):
+        lab.settle(db, forecast_id, path, "demo-data-v1", now=DAY_4 + dt.timedelta(days=1))
+    result = lab.report(db, 1)
+    assert result["scored_forecasts"] == [first, second]
+    assert result["initial"]["brier"] == pytest.approx(0.34)
+    assert result["baseline"]["brier"] == pytest.approx(0.25)
+
+
+def test_report_requires_one_author_for_same_event(db, tmp_path):
+    first = register(db)
+    second = lab.forecast(db, 1, "DEMO", TARGET, "ge", 100, 0.3, 0.5,
+                          "fixture prior", "other", "demo-data-v1", now=DAY_1)
+    path = observations(tmp_path, f"{TARGET},DEMO,100\n")
+    for forecast_id in (first, second):
+        lab.settle(db, forecast_id, path, "demo-data-v1", now=DAY_4)
+    with pytest.raises(lab.ResearchError, match="--author"):
+        lab.report(db, 1)
+    assert lab.report(db, 1, author="human")["scored_forecasts"] == [first]
+    assert lab.report(db, 1, author="other")["scored_forecasts"] == [second]
+
+
+def test_older_draft_database_with_duplicates_is_preserved(db, tmp_path):
+    first = register(db)
+    duplicate = db.execute(
+        """INSERT INTO forecasts SELECT NULL,hypothesis_id,registered,asset,event_date,
+           operator,threshold,probability,baseline,baseline_source,author,observation_source
+           FROM forecasts WHERE id=?""",
+        (first,),
+    ).lastrowid
+    path = observations(tmp_path, f"{TARGET},DEMO,100\n")
+    for forecast_id in (first, duplicate):
+        lab.settle(db, forecast_id, path, "demo-data-v1", now=DAY_4)
+    with pytest.raises(lab.ResearchError, match="duplicate settled events"):
+        lab.report(db, 1)
+    assert len(lab.history(db, 1)["forecasts"]) == 2
